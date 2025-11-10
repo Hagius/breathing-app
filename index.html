@@ -258,6 +258,92 @@
       position: relative;
       z-index: 1; /* Ensure proper stacking */
       overflow: visible; /* Allow the timer to be visible */
+      cursor: pointer;
+      transition: box-shadow 0.3s ease, transform 0.3s ease;
+    }
+
+    .breathing-circle:hover {
+      box-shadow: 0 0 40px rgba(255, 255, 255, 0.2);
+    }
+
+    .breathing-circle:focus {
+      outline: 3px solid rgba(255, 255, 255, 0.5);
+      outline-offset: 4px;
+    }
+
+    .breathing-circle:focus:not(:focus-visible) {
+      outline: none;
+    }
+
+    /* Play/Pause Button Overlay */
+    .play-pause-overlay {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 80px;
+      height: 80px;
+      background: rgba(0, 0, 0, 0.6);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .breathing-circle:hover .play-pause-overlay,
+    .breathing-circle.paused .play-pause-overlay {
+      opacity: 1;
+    }
+
+    .play-pause-icon {
+      width: 0;
+      height: 0;
+      border-style: solid;
+    }
+
+    /* Play icon (triangle) */
+    .play-pause-icon.play {
+      border-width: 15px 0 15px 25px;
+      border-color: transparent transparent transparent white;
+      margin-left: 5px; /* Center the triangle visually */
+    }
+
+    /* Pause icon (two bars) */
+    .play-pause-icon.pause {
+      width: 20px;
+      height: 30px;
+      border: none;
+      position: relative;
+    }
+
+    .play-pause-icon.pause::before,
+    .play-pause-icon.pause::after {
+      content: '';
+      position: absolute;
+      width: 6px;
+      height: 30px;
+      background: white;
+    }
+
+    .play-pause-icon.pause::before {
+      left: 0;
+    }
+
+    .play-pause-icon.pause::after {
+      right: 0;
+    }
+
+    /* Paused state styling */
+    .breathing-circle.paused {
+      opacity: 0.7;
+    }
+
+    .breathing-circle.paused .timer {
+      opacity: 0.5;
     }
     
     
@@ -945,7 +1031,7 @@
     
     <div class="main-container">
 
-      <div id="breathingCircle" class="breathing-circle" aria-label="Breathing animation">
+      <div id="breathingCircle" class="breathing-circle" aria-label="Breathing animation" role="button" aria-pressed="false" tabindex="0">
         <div id="timer" class="timer" aria-live="polite">
           EXHALE
         </div>
@@ -953,6 +1039,9 @@
           <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet">
             <circle id="holdProgressCircle" cx="50" cy="50" r="42.5" stroke-dasharray="267" stroke-dashoffset="0" />
           </svg>
+        </div>
+        <div id="playPauseOverlay" class="play-pause-overlay" aria-hidden="true">
+          <div id="playPauseIcon" class="play-pause-icon pause"></div>
         </div>
       </div>
     </div>
@@ -1581,6 +1670,9 @@
             // If the session is complete, restart it
             state.isSessionComplete = false;
             state.sessionRemaining = state.sessionDuration;
+            state.elements.breathingCircle.classList.remove('paused');
+            state.elements.playPauseIcon.className = 'play-pause-icon pause';
+            utils.setAriaState(state.elements.breathingCircle, 'aria-pressed', false);
             startSessionTimer();
             startBreathing();
             return;
@@ -1590,10 +1682,14 @@
 
           if (state.isPaused) {
             pauseBreathingSession();
-            state.elements.timerDisplay.innerHTML = '&#10074;&#10074;'; // Pause symbol
-             state.elements.breathingCircle.style.transform = 'scale(0.6)';
-
+            state.elements.breathingCircle.classList.add('paused');
+            state.elements.playPauseIcon.className = 'play-pause-icon play';
+            utils.setAriaState(state.elements.breathingCircle, 'aria-pressed', true);
+            utils.showToast('Paused - Click to resume');
           } else {
+            state.elements.breathingCircle.classList.remove('paused');
+            state.elements.playPauseIcon.className = 'play-pause-icon pause';
+            utils.setAriaState(state.elements.breathingCircle, 'aria-pressed', false);
             resumeBreathingSession();
           }
         },
@@ -1625,9 +1721,11 @@
           buttonContainer: document.getElementById('buttonContainer'),
           installButton: document.getElementById('installButton'),
           holdProgress: document.getElementById('holdProgress'),
-          holdProgressCircle: document.getElementById('holdProgressCircle')
+          holdProgressCircle: document.getElementById('holdProgressCircle'),
+          playPauseOverlay: document.getElementById('playPauseOverlay'),
+          playPauseIcon: document.getElementById('playPauseIcon')
         };
-        
+
         state.loadedResources.dom = true;
         checkAllResourcesLoaded();
       }
@@ -1838,6 +1936,18 @@
               handlers.hideKnowledgeSection();
             }
           }
+
+          // Spacebar toggles pause/play (unless user is typing in an input)
+          if (e.key === ' ' || e.code === 'Space') {
+            // Don't trigger if user is in knowledge section or typing
+            if (state.elements.knowledgeSection.style.display === 'block') {
+              return;
+            }
+
+            // Prevent default spacebar behavior (scrolling)
+            e.preventDefault();
+            handlers.togglePause();
+          }
         });
         
         // Install button event
@@ -1862,6 +1972,14 @@
     });
         // Pause/play on breathing circle click
         state.elements.breathingCircle.addEventListener('click', handlers.togglePause);
+
+        // Pause/play with Enter key when breathing circle is focused
+        state.elements.breathingCircle.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            handlers.togglePause();
+          }
+        });
       }
       
       // BREATHING CONTROL FUNCTIONS
@@ -2132,19 +2250,24 @@
       function endSession() {
         clearInterval(state.sessionIntervalId);
         state.sessionIntervalId = null;
-        
+
         // Reset progress bar with animation
         state.elements.progressIndicator.style.transition = 'width 0.5s ease-out';
         state.elements.progressIndicator.style.width = '100%';
-        
+
         // Trigger haptic session completion pattern
         if (state.isVibrationSupported && state.hapticEnabled) {
           navigator.vibrate(HAPTIC_PATTERNS.sessionEnd);
         }
-         state.isSessionComplete = true;
+
+        state.isSessionComplete = true;
         pauseBreathingSession();
-        state.elements.timerDisplay.innerHTML = '&#8634;'; // Repeat symbol
-         state.elements.breathingCircle.style.transform = 'scale(0.6)';
+
+        // Update visual state
+        state.elements.breathingCircle.classList.add('paused');
+        state.elements.playPauseIcon.className = 'play-pause-icon play';
+        state.elements.timerDisplay.textContent = 'COMPLETE';
+        state.elements.breathingCircle.style.transform = 'scale(1.0)';
 
         // Show custom completion modal instead of alert
         showCompletionModal();
